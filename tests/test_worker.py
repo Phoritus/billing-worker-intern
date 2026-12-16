@@ -1,10 +1,10 @@
-import time
+import io
 
 import pytest
 import requests
 
 from worker.config import Settings
-from worker.provider_client import ProviderError
+from worker.provider_client import ProviderClient, ProviderError
 from worker.queue import DONE, FAILED
 from worker.worker import Worker
 
@@ -23,6 +23,32 @@ class FakeClient:
         return {"id": "ch_fake"}
 
 
+def http_response(status, body=b"", headers=None):
+    response = requests.Response()
+    response.status_code = status
+    response.raw = io.BytesIO(body)
+    response.headers.update(headers or {})
+    return response
+
+
+def real_client(monkeypatch, *replies):
+    """A real ProviderClient whose HTTP calls return (or raise) the given replies."""
+    client = ProviderClient("http://kestrel.test", "sk_test_unit")
+    replies = list(replies)
+
+    def fake_request(*args, **kwargs):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(client.session, "request", fake_request)
+    return client
+
+
+CHARGED = b'{"id": "ch_1"}'
+
+
 def run_one_job(queue, client):
     """Process one job without really sleeping. Returns the job and the waits."""
     waits = []
@@ -30,6 +56,7 @@ def run_one_job(queue, client):
     job_id = queue.enqueue("cus_1", 900)
     worker.run(drain=True)
     return queue.get(job_id), waits
+
 
 
 def test_happy_path_charges_every_job_once(settings, provider):
@@ -104,23 +131,18 @@ def test_job_that_keeps_failing_is_failed_after_five_tries(queue):
     assert waits == [0.5, 1, 2, 4]
 
 
-def test_429_waits_for_the_retry_after_header(settings, provider):
-    _, state = provider
-    state.throttled_until["cus_1"] = time.monotonic() + 7
-    worker = Worker.from_settings(settings)
-    waits = []
+@pytest.mark.parametrize("status, expected_wait", [(429, 7), (503, 0.5)])
+def test_only_429_waits_for_the_retry_after_header(queue, monkeypatch, status, expected_wait):
+    client = real_client(
+        monkeypatch,
+        http_response(status, headers={"Retry-After": "7"}),
+        http_response(200, CHARGED),
+    )
 
-    def fake_sleep(seconds):
-        waits.append(seconds)
-        state.throttled_until.clear()
+    job, waits = run_one_job(queue, client)
 
-    worker.sleep = fake_sleep
-    job_id = worker.queue.enqueue("cus_1", 900)
-
-    worker.run(drain=True)
-
-    assert worker.queue.get(job_id).status == DONE
-    assert waits == [7]
+    assert job.status == DONE
+    assert waits == [expected_wait]
 
 
 @pytest.mark.parametrize("header", [None, "", "soon", "-1"])
@@ -133,33 +155,32 @@ def test_429_without_a_usable_retry_after_uses_the_normal_wait(queue, header):
     assert waits == [0.5]
 
 
-def test_timeout_fails_the_job_without_stopping_the_worker(settings, monkeypatch):
-    worker = Worker.from_settings(settings)
+def test_timeout_fails_the_job_without_a_retry(queue, monkeypatch):
+    client = real_client(monkeypatch, requests.Timeout("timed out"))
 
-    def time_out(*args, **kwargs):
-        raise requests.Timeout("timed out")
+    job, waits = run_one_job(queue, client)
 
-    monkeypatch.setattr(worker.client.session, "request", time_out)
-    worker.queue.enqueue("cus_1", 900)
-    worker.queue.enqueue("cus_2", 900)
-
-    worker.run(drain=True)
-
-    assert worker.queue.count_by_status()[FAILED] == 2
+    assert job.status == FAILED
+    assert waits == []
 
 
-def test_unreadable_success_response_fails_the_job_without_stopping_the_worker(settings, monkeypatch):
-    worker = Worker.from_settings(settings)
-    response = requests.Response()
-    response.status_code = 200
-    response._content = b"oops"
-    monkeypatch.setattr(worker.client.session, "request", lambda *args, **kwargs: response)
-    worker.queue.enqueue("cus_1", 900)
-    worker.queue.enqueue("cus_2", 900)
+@pytest.mark.parametrize("body", [b"oops", b"null", b"{}"])
+def test_success_without_a_charge_fails_the_job(queue, monkeypatch, body):
+    client = real_client(monkeypatch, http_response(200, body))
 
-    worker.run(drain=True)
+    job, waits = run_one_job(queue, client)
 
-    assert worker.queue.count_by_status()[FAILED] == 2
+    assert job.status == FAILED
+    assert waits == []
+
+
+@pytest.mark.parametrize("body", [b"<html>", b"[]", b"null", b'{"error": "boom"}'])
+def test_server_error_with_an_unexpected_body_is_retried(queue, monkeypatch, body):
+    client = real_client(monkeypatch, http_response(502, body), http_response(200, CHARGED))
+
+    job, _ = run_one_job(queue, client)
+
+    assert job.status == DONE
 
 
 def test_every_try_of_a_job_sends_the_same_idempotency_key(queue):

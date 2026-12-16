@@ -39,7 +39,10 @@ class ProviderClient:
         if metadata:
             payload["metadata"] = metadata
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
-        return self._request("POST", "/v1/charges", json=payload, headers=headers)
+        charge = self._request("POST", "/v1/charges", json=payload, headers=headers)
+        if not isinstance(charge, dict) or "id" not in charge:
+            raise ProviderError("provider returned a success response without a charge")
+        return charge
 
     def get_charge(self, charge_id: str) -> dict:
         return self._request("GET", f"/v1/charges/{charge_id}")
@@ -61,13 +64,14 @@ class ProviderClient:
 
         if resp.status_code >= 400:
             try:
-                err = resp.json().get("error", {})
-            except ValueError:
-                err = {}
+                err = resp.json()["error"]
+                message, code = err.get("message"), err.get("code") or err.get("type")
+            except (ValueError, KeyError, TypeError, AttributeError):
+                message = code = None  # not the documented error body
             raise ProviderError(
-                err.get("message") or f"provider returned HTTP {resp.status_code}",
+                message or f"provider returned HTTP {resp.status_code}",
                 status_code=resp.status_code,
-                code=err.get("code") or err.get("type"),
+                code=code,
                 retry_after=resp.headers.get("Retry-After"),
             )
         try:

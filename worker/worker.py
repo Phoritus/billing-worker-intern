@@ -58,7 +58,7 @@ class Worker:
 
     def _charge_with_retries(self, job: Job) -> dict:
         backoff = FIRST_RETRY_WAIT
-        for attempt in range(1, MAX_TRIES + 1):
+        for try_number in range(1, MAX_TRIES + 1):
             try:
                 return self.client.create_charge(
                     customer_id=job.customer_id,
@@ -70,12 +70,13 @@ class Worker:
                     idempotency_key=f"job-{job.id}-{job.created_at}",
                 )
             except ProviderError as e:
-                if not e.is_temporary or attempt == MAX_TRIES:
+                if not e.is_temporary or try_number == MAX_TRIES:
                     raise
-                use_header = e.status_code == 429 and e.retry_after is not None
-                wait = e.retry_after if use_header else backoff
+                wait = backoff
+                if e.status_code == 429 and e.retry_after is not None:
+                    wait = e.retry_after
                 log.warning("job %s: try %d failed: %s (status=%s), retrying in %ss",
-                            job.id, attempt, e, e.status_code, wait)
+                            job.id, try_number, e, e.status_code, wait)
             self.sleep(wait)
             backoff *= 2
 

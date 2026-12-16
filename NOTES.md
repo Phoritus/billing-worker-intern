@@ -11,8 +11,8 @@ Work in progress: sections are filled in as each task is finished.
 - Timeouts and lost connections are not retried automatically, because the brief
   limits retries to 5xx and 429. The job is marked `failed`.
 - If a 429 has no usable `Retry-After`, the worker uses the normal wait.
-- A 200 response with an unreadable body marks the job `failed`. Before, it
-  crashed the worker and left the job in `processing`.
+- A 200 response that is unreadable or has no charge in it marks the job
+  `failed`. Before, it crashed the worker and left the job in `processing`.
 - I added one thing the brief does not ask for: each job sends the same
   `Idempotency-Key` on every try. The provider's docs recommend it, and it stops
   a repeated request from charging the customer twice.
@@ -74,4 +74,7 @@ I used Claude Code. So far it has:
 - read the brief and the code, and suggested an order of work
 - set up the git repo, ran the existing tests and the "before" demo, and looked
   up the stuck jobs in the database and the provider
+- wrote the retry code and tests from a plan that I reviewed and changed
+- reviewed the code with two separate reviewer agents, which found two more
+  responses that could crash the worker and a timeout test that proved nothing
 - drafted these notes
