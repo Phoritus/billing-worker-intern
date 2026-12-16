@@ -50,7 +50,7 @@ class Worker:
             charge = self._charge_with_retries(job)
         except ProviderError as e:
             log.warning("job %s: failed: %s (status=%s)", job.id, e, e.status_code)
-            self.queue.mark_failed(job.id, str(e))
+            self.queue.mark_failed(job.id, str(e), declined=e.is_decline)
             return
         self._chaos(job, "post")
         self.queue.mark_done(job.id, charge["id"])

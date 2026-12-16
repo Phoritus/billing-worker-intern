@@ -203,3 +203,13 @@ def test_processing_a_job_again_does_not_charge_twice(settings, provider):
     worker.process(job)
 
     assert len(state.charges) == 1
+
+
+@pytest.mark.parametrize("status, declined", [(402, True), (400, False), (500, False), (None, False)])
+def test_failed_job_records_whether_the_card_was_declined(queue, status, declined):
+    client = FakeClient(*[ProviderError("no", status_code=status)] * 5)
+
+    job, _ = run_one_job(queue, client)
+
+    assert job.status == FAILED
+    assert job.declined is declined

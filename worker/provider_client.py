@@ -13,6 +13,10 @@ class ProviderError(Exception):
         self.retry_after = int(retry_after) if retry_after and retry_after.isdecimal() else None
 
     @property
+    def is_decline(self) -> bool:
+        return self.status_code == 402
+
+    @property
     def is_temporary(self) -> bool:
         """True for 429 and 5xx, where the same request may work later."""
         return self.status_code is not None and (self.status_code == 429 or self.status_code >= 500)

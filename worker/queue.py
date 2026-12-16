@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     attempts     INTEGER NOT NULL DEFAULT 0,
     charge_id    TEXT,
     last_error   TEXT,
+    declined     INTEGER,
     created_at   TEXT    NOT NULL,
     updated_at   TEXT    NOT NULL
 );
@@ -45,6 +46,7 @@ class Job:
     attempts: int
     charge_id: Optional[str]
     last_error: Optional[str]
+    declined: Optional[bool]  # None: not failed yet, or failed before this was recorded
     created_at: str
     updated_at: str
 
@@ -58,9 +60,17 @@ class JobQueue:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(SCHEMA)
+        self._add_declined_column()
 
     def close(self) -> None:
         self._conn.close()
+
+    def _add_declined_column(self) -> None:
+        """Upgrade a database created before the declined column existed."""
+        with self._tx() as conn:
+            columns = [row["name"] for row in conn.execute("PRAGMA table_info(jobs)")]
+            if "declined" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN declined INTEGER")
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
@@ -103,15 +113,19 @@ class JobQueue:
             (DONE, charge_id, _now(), job_id),
         )
 
-    def mark_failed(self, job_id: int, error: str) -> None:
+    def mark_failed(self, job_id: int, error: str, declined: Optional[bool] = None) -> None:
         self._conn.execute(
-            "UPDATE jobs SET status = ?, last_error = ?, updated_at = ? WHERE id = ?",
-            (FAILED, error[:500], _now(), job_id),
+            "UPDATE jobs SET status = ?, last_error = ?, declined = ?, updated_at = ? WHERE id = ?",
+            (FAILED, error[:500], declined, _now(), job_id),
         )
 
     def get(self, job_id: int) -> Optional[Job]:
         row = self._conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        return Job(**dict(row)) if row else None
+        if row is None:
+            return None
+        job = Job(**dict(row))
+        job.declined = None if job.declined is None else bool(job.declined)
+        return job
 
     def count_by_status(self) -> dict:
         counts = {s: 0 for s in STATUSES}
