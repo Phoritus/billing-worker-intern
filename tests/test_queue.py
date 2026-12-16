@@ -1,4 +1,6 @@
-from worker.queue import DONE, FAILED, PENDING, PROCESSING
+import sqlite3
+
+from worker.queue import DONE, FAILED, PENDING, PROCESSING, JobQueue
 
 
 def test_enqueue_creates_pending_job(queue):
@@ -56,3 +58,21 @@ def test_count_by_status(queue):
     queue.claim_next()
 
     assert queue.count_by_status() == {PENDING: 2, PROCESSING: 1, DONE: 0, FAILED: 0}
+
+
+def test_opening_an_older_database_keeps_its_jobs(tmp_path):
+    path = str(tmp_path / "old.db")
+    old = JobQueue(path)
+    job_id = old.enqueue("cus_1", 900)
+    old.mark_failed(job_id, "boom")
+    old.close()
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE jobs DROP COLUMN declined")
+    conn.close()
+
+    queue = JobQueue(path)
+
+    job = queue.get(job_id)
+    assert job.status == FAILED
+    assert job.declined is None
+    queue.close()
