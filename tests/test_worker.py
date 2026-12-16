@@ -1,3 +1,7 @@
+import time
+
+import pytest
+
 from worker.config import Settings
 from worker.provider_client import ProviderError
 from worker.queue import DONE, FAILED
@@ -97,3 +101,32 @@ def test_job_that_keeps_failing_is_failed_after_five_tries(queue):
     assert job.last_error == "down"
     assert len(client.calls) == 5
     assert waits == [0.5, 1, 2, 4]
+
+
+def test_429_waits_for_the_retry_after_header(settings, provider):
+    _, state = provider
+    state.throttled_until["cus_1"] = time.monotonic() + 7
+    worker = Worker.from_settings(settings)
+    waits = []
+
+    def fake_sleep(seconds):
+        waits.append(seconds)
+        state.throttled_until.clear()
+
+    worker.sleep = fake_sleep
+    job_id = worker.queue.enqueue("cus_1", 900)
+
+    worker.run(drain=True)
+
+    assert worker.queue.get(job_id).status == DONE
+    assert waits == [7]
+
+
+@pytest.mark.parametrize("header", [None, "", "soon", "-1"])
+def test_429_without_a_usable_retry_after_uses_the_normal_wait(queue, header):
+    client = FakeClient(ProviderError("slow down", status_code=429, retry_after=header))
+
+    job, waits = run_one_job(queue, client)
+
+    assert job.status == DONE
+    assert waits == [0.5]

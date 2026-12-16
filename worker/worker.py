@@ -57,7 +57,7 @@ class Worker:
         log.info("job %s: done, charge %s", job.id, charge["id"])
 
     def _charge_with_retries(self, job: Job) -> dict:
-        wait = FIRST_RETRY_WAIT
+        backoff = FIRST_RETRY_WAIT
         for attempt in range(1, MAX_TRIES + 1):
             try:
                 return self.client.create_charge(
@@ -70,10 +70,12 @@ class Worker:
             except ProviderError as e:
                 if not e.is_temporary or attempt == MAX_TRIES:
                     raise
+                use_header = e.status_code == 429 and e.retry_after is not None
+                wait = e.retry_after if use_header else backoff
                 log.warning("job %s: try %d failed: %s (status=%s), retrying in %ss",
                             job.id, attempt, e, e.status_code, wait)
             self.sleep(wait)
-            wait *= 2
+            backoff *= 2
 
     def _chaos(self, job: Job, stage: str) -> None:
         rate = self.settings.chaos_kill_rate
