@@ -1,0 +1,30 @@
+services:
+  provider:
+    build: .
+    command: ["billing", "provider", "--host", "0.0.0.0", "--port", "8099"]
+    ports:
+      - "8099:8099"
+    volumes:
+      - .:/app
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8099/_mock/stats')"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  worker:
+    build: .
+    command: ["billing", "run", "--drain"]
+    environment:
+      PROVIDER_URL: http://provider:8099
+      QUEUE_DB_PATH: /var/lib/worker/jobs.db
+      CHAOS_KILL_RATE: ${CHAOS_KILL_RATE:-0.04}
+    volumes:
+      - .:/app
+      - jobs-data:/var/lib/worker
+    depends_on:
+      provider:
+        condition: service_healthy
+
+volumes:
+  jobs-data:

@@ -1,0 +1,62 @@
+from typing import Optional
+
+import requests
+
+
+class ProviderError(Exception):
+    def __init__(self, message: str, status_code: Optional[int] = None, code: Optional[str] = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+
+
+class ProviderClient:
+    """Thin client for the Kestrel Payments API (see PROVIDER_API.md)."""
+
+    def __init__(self, base_url: str, api_key: str, timeout: float = 2.0):
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+        self.session = requests.Session()
+        self.session.headers.update({
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "billing-worker/0.3",
+        })
+
+    def create_charge(self, customer_id: str, amount: int, currency: str,
+                      description: Optional[str] = None, metadata: Optional[dict] = None) -> dict:
+        payload = {"customer": customer_id, "amount": amount, "currency": currency}
+        if description:
+            payload["description"] = description
+        if metadata:
+            payload["metadata"] = metadata
+        return self._request("POST", "/v1/charges", json=payload)
+
+    def get_charge(self, charge_id: str) -> dict:
+        return self._request("GET", f"/v1/charges/{charge_id}")
+
+    def list_charges(self, limit: int = 100, starting_after: Optional[str] = None,
+                     customer: Optional[str] = None) -> dict:
+        params = {"limit": limit}
+        if starting_after:
+            params["starting_after"] = starting_after
+        if customer:
+            params["customer"] = customer
+        return self._request("GET", "/v1/charges", params=params)
+
+    def _request(self, method: str, path: str, **kwargs) -> dict:
+        try:
+            resp = self.session.request(method, self.base_url + path, timeout=self.timeout, **kwargs)
+        except requests.RequestException as e:
+            raise ProviderError(f"request to provider failed: {e}") from e
+
+        if resp.status_code >= 400:
+            try:
+                err = resp.json().get("error", {})
+            except ValueError:
+                err = {}
+            raise ProviderError(
+                err.get("message") or f"provider returned HTTP {resp.status_code}",
+                status_code=resp.status_code,
+                code=err.get("code") or err.get("type"),
+            )
+        return resp.json()

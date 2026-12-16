@@ -1,0 +1,8 @@
+# Pinned versions used for Docker and CI. Loose ranges live in pyproject.toml.
+fastapi==0.162.2
+pydantic==2.14.3
+pydantic-settings==2.16.2
+pytest==9.2.0
+requests==2.34.2
+typer==0.28.0
+uvicorn==0.54.0
