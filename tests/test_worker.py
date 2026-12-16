@@ -1,5 +1,30 @@
-from worker.queue import DONE
+from worker.config import Settings
+from worker.provider_client import ProviderError
+from worker.queue import DONE, FAILED
 from worker.worker import Worker
+
+
+class FakeClient:
+    """Raises the given errors in order, then succeeds."""
+
+    def __init__(self, *errors):
+        self.errors = list(errors)
+        self.calls = []
+
+    def create_charge(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.errors:
+            raise self.errors.pop(0)
+        return {"id": "ch_fake"}
+
+
+def run_one_job(queue, client):
+    """Process one job without really sleeping. Returns the job and the waits."""
+    waits = []
+    worker = Worker(queue, client, Settings(chaos_kill_rate=0), sleep=waits.append)
+    job_id = queue.enqueue("cus_1", 900)
+    worker.run(drain=True)
+    return queue.get(job_id), waits
 
 
 def test_happy_path_charges_every_job_once(settings, provider):
@@ -39,3 +64,36 @@ def test_client_lists_charges(settings, provider):
     page = worker.client.list_charges(limit=2)
     assert len(page["data"]) == 2
     assert page["has_more"] is True
+
+
+def test_job_that_fails_once_then_succeeds_is_done(queue):
+    client = FakeClient(ProviderError("down", status_code=503))
+
+    job, waits = run_one_job(queue, client)
+
+    assert job.status == DONE
+    assert job.charge_id == "ch_fake"
+    assert len(client.calls) == 2
+    assert waits == [0.5]
+
+
+def test_declined_card_is_not_retried(queue):
+    client = FakeClient(ProviderError("Your card was declined.", status_code=402))
+
+    job, waits = run_one_job(queue, client)
+
+    assert job.status == FAILED
+    assert job.last_error == "Your card was declined."
+    assert len(client.calls) == 1
+    assert waits == []
+
+
+def test_job_that_keeps_failing_is_failed_after_five_tries(queue):
+    client = FakeClient(*[ProviderError("down", status_code=500)] * 10)
+
+    job, waits = run_one_job(queue, client)
+
+    assert job.status == FAILED
+    assert job.last_error == "down"
+    assert len(client.calls) == 5
+    assert waits == [0.5, 1, 2, 4]

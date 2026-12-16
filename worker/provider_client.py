@@ -9,6 +9,11 @@ class ProviderError(Exception):
         self.status_code = status_code
         self.code = code
 
+    @property
+    def is_temporary(self) -> bool:
+        """True for 429 and 5xx, where the same request may work later."""
+        return self.status_code is not None and (self.status_code == 429 or self.status_code >= 500)
+
 
 class ProviderClient:
     """Thin client for the Kestrel Payments API (see PROVIDER_API.md)."""
