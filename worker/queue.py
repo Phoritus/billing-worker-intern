@@ -109,7 +109,7 @@ class JobQueue:
 
     def mark_done(self, job_id: int, charge_id: str) -> None:
         self._conn.execute(
-            "UPDATE jobs SET status = ?, charge_id = ?, last_error = NULL, updated_at = ? WHERE id = ?",
+            "UPDATE jobs SET status = ?, charge_id = ?, last_error = NULL, declined = NULL, updated_at = ? WHERE id = ?",
             (DONE, charge_id, _now(), job_id),
         )
 
@@ -118,6 +118,26 @@ class JobQueue:
             "UPDATE jobs SET status = ?, last_error = ?, declined = ?, updated_at = ? WHERE id = ?",
             (FAILED, error[:500], declined, _now(), job_id),
         )
+
+    def requeue_failed(self, job_id: Optional[int] = None) -> int:
+        """Move failed jobs back to pending and return how many moved.
+
+        Skips declined jobs, and jobs where it is unknown if the card was declined.
+        """
+        sql = "UPDATE jobs SET status = ?, updated_at = ? WHERE status = ? AND declined = 0"
+        params = [PENDING, _now(), FAILED]
+        if job_id is not None:
+            sql += " AND id = ?"
+            params.append(job_id)
+        return self._conn.execute(sql, params).rowcount
+
+    def count_skipped(self) -> tuple[int, int]:
+        """Failed jobs that cannot be requeued, as (declined, unknown)."""
+        row = self._conn.execute(
+            "SELECT COUNT(declined) AS declined, COUNT(*) - COUNT(declined) AS unknown "
+            "FROM jobs WHERE status = ? AND (declined = 1 OR declined IS NULL)", (FAILED,)
+        ).fetchone()
+        return row["declined"], row["unknown"]
 
     def get(self, job_id: int) -> Optional[Job]:
         row = self._conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
