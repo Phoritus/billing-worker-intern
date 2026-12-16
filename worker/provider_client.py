@@ -4,10 +4,13 @@ import requests
 
 
 class ProviderError(Exception):
-    def __init__(self, message: str, status_code: Optional[int] = None, code: Optional[str] = None):
+    def __init__(self, message: str, status_code: Optional[int] = None, code: Optional[str] = None,
+                 retry_after: Optional[str] = None):
         super().__init__(message)
         self.status_code = status_code
         self.code = code
+        # Seconds to wait, or None if the header is missing or not a whole number.
+        self.retry_after = int(retry_after) if retry_after and retry_after.isdecimal() else None
 
     @property
     def is_temporary(self) -> bool:
@@ -63,5 +66,6 @@ class ProviderClient:
                 err.get("message") or f"provider returned HTTP {resp.status_code}",
                 status_code=resp.status_code,
                 code=err.get("code") or err.get("type"),
+                retry_after=resp.headers.get("Retry-After"),
             )
         return resp.json()
