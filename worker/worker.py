@@ -2,7 +2,7 @@ import logging
 import os
 import random
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 from .config import Settings
 from .provider_client import ProviderClient, ProviderError
@@ -10,12 +10,17 @@ from .queue import Job, JobQueue
 
 log = logging.getLogger("worker")
 
+MAX_TRIES = 5
+FIRST_RETRY_WAIT = 0.5  # seconds, doubled after each failed try
+
 
 class Worker:
-    def __init__(self, queue: JobQueue, client: ProviderClient, settings: Settings):
+    def __init__(self, queue: JobQueue, client: ProviderClient, settings: Settings,
+                 sleep: Callable[[float], None] = time.sleep):
         self.queue = queue
         self.client = client
         self.settings = settings
+        self.sleep = sleep
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "Worker":
@@ -42,13 +47,7 @@ class Worker:
         log.info("job %s: charging %s %d %s", job.id, job.customer_id, job.amount, job.currency)
         self._chaos(job, "pre")
         try:
-            charge = self.client.create_charge(
-                customer_id=job.customer_id,
-                amount=job.amount,
-                currency=job.currency,
-                description=job.description,
-                metadata={"job_id": str(job.id)},
-            )
+            charge = self._charge_with_retries(job)
         except ProviderError as e:
             log.warning("job %s: failed: %s (status=%s)", job.id, e, e.status_code)
             self.queue.mark_failed(job.id, str(e))
@@ -56,6 +55,25 @@ class Worker:
         self._chaos(job, "post")
         self.queue.mark_done(job.id, charge["id"])
         log.info("job %s: done, charge %s", job.id, charge["id"])
+
+    def _charge_with_retries(self, job: Job) -> dict:
+        wait = FIRST_RETRY_WAIT
+        for attempt in range(1, MAX_TRIES + 1):
+            try:
+                return self.client.create_charge(
+                    customer_id=job.customer_id,
+                    amount=job.amount,
+                    currency=job.currency,
+                    description=job.description,
+                    metadata={"job_id": str(job.id)},
+                )
+            except ProviderError as e:
+                if not e.is_temporary or attempt == MAX_TRIES:
+                    raise
+                log.warning("job %s: try %d failed: %s (status=%s), retrying in %ss",
+                            job.id, attempt, e, e.status_code, wait)
+            self.sleep(wait)
+            wait *= 2
 
     def _chaos(self, job: Job, stage: str) -> None:
         rate = self.settings.chaos_kill_rate
