@@ -46,7 +46,7 @@ class Job:
     attempts: int
     charge_id: Optional[str]
     last_error: Optional[str]
-    declined: Optional[bool]  # None: not failed yet, or failed before this was recorded
+    declined: Optional[bool]  # was the last failure a decline? None if unknown or done
     created_at: str
     updated_at: str
 
@@ -134,8 +134,9 @@ class JobQueue:
     def count_skipped(self) -> tuple[int, int]:
         """Failed jobs that cannot be requeued, as (declined, unknown)."""
         row = self._conn.execute(
-            "SELECT COUNT(declined) AS declined, COUNT(*) - COUNT(declined) AS unknown "
-            "FROM jobs WHERE status = ? AND (declined = 1 OR declined IS NULL)", (FAILED,)
+            "SELECT COUNT(CASE WHEN declined = 1 THEN 1 END) AS declined, "
+            "COUNT(CASE WHEN declined IS NULL THEN 1 END) AS unknown "
+            "FROM jobs WHERE status = ?", (FAILED,)
         ).fetchone()
         return row["declined"], row["unknown"]
 

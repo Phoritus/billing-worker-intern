@@ -88,7 +88,7 @@ def seed(
 def requeue(
     job_id: Optional[int] = typer.Option(None, help="Requeue only this job."),
 ) -> None:
-    """Put failed jobs back on the queue, except declined cards."""
+    """Put failed jobs back on the queue, except declined cards and unknown failures."""
     queue = JobQueue(Settings().queue_db_path)
     requeued = queue.requeue_failed(job_id)
 

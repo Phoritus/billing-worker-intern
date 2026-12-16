@@ -54,7 +54,7 @@ Everything runs through one command:
 | `billing seed --reset` | Reset the queue and create 200 charge jobs |
 | `billing work [--drain]` | Run one worker process |
 | `billing run [--drain]` | Run the worker and restart it whenever the process dies, like prod |
-| `billing requeue [--job-id N]` | Put failed jobs back on the queue, except declined cards |
+| `billing requeue [--job-id N]` | Put failed jobs back on the queue, except declined cards and unknown failures |
 | `billing report` | Job status counts, and customers the provider charged more than once |
 
 ## Setup

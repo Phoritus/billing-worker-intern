@@ -44,6 +44,17 @@ def test_leaves_jobs_that_are_not_failed_alone(queue, requeue):
     assert [job.status for job in before] == [DONE, PROCESSING, PENDING]
 
 
+def test_leaves_a_requeued_job_alone_while_a_worker_has_it(queue, requeue):
+    job_id = failed_job(queue)
+    requeue()
+    queue.claim_next()
+
+    result = requeue()
+
+    assert "requeued 0" in result.output
+    assert queue.get(job_id).status == PROCESSING
+
+
 def test_skips_declined_and_unknown_failures(queue, requeue):
     declined = failed_job(queue, declined=True)
     unknown = failed_job(queue, declined=None)

@@ -58,12 +58,16 @@ change.
 
 **Unknown reasons are skipped.** Jobs that failed before this column existed have
 an empty `declined`. They might be declines, so `billing requeue` leaves them
-alone and reports how many it skipped. The cost is that old jobs that failed in
-an outage need a manual check.
+alone and reports how many it skipped. `--job-id` refuses them too. The cost is
+that after a manual check, someone must set `declined = 0` in the database before
+such a job can be requeued.
+
+**Upgrading.** Stop old workers before starting the new version. The new version
+adds the column, and the old code cannot read a job that has it.
 
 **`attempts` and `last_error`.** Requeuing keeps both, so support can still see
 the history. `attempts` counts how many times a worker picked up the job, not how
-many requests it sent. A requeued job gets 5 new tries. `last_error` is cleared
+many requests it sent. A requeued job gets up to 5 new tries. `last_error` is cleared
 when the job is done.
 
 **A failed job may already have been charged.** This can happen after a timeout, a
@@ -72,6 +76,10 @@ same idempotency key, so it is safe while Kestrel keeps the key, which is at
 least 24 hours. After that, first check `GET /v1/charges?customer=<id>` for a
 charge whose `metadata.job_id` matches the job. The command does not do this
 check itself.
+
+**Other 4xx errors.** These can be requeued, because only declines are excluded.
+Kestrel stores 4xx results, so the same key may return the same error for at
+least 24 hours, even after the cause is fixed.
 
 **Checked by hand.** With 45 jobs, I made the provider fail for the first 6, then
 brought it back. `billing requeue` requeued those 6 and skipped 1 declined card.
