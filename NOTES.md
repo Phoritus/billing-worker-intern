@@ -16,11 +16,6 @@ Work in progress: sections are filled in as each task is finished.
 - I added one thing the brief does not ask for: each job sends the same
   `Idempotency-Key` on every try. The provider's docs recommend it, and it stops
   a repeated request from charging the customer twice.
-- **A `failed` job may already have been charged.** This is the case for an
-  unreadable 200, a timeout or a lost connection. Sending the same key again is
-  safe while Kestrel keeps it, which is at least 24 hours. After that, first
-  check `GET /v1/charges?customer=<id>` for a charge whose `metadata.job_id`
-  matches the job.
 
 ## Retries: before and after
 
@@ -56,7 +51,32 @@ Stuck jobs).
 
 ## Requeue: how it decides
 
-TODO
+**Spotting a decline.** When a job fails, the worker saves `declined` on it: true
+for an HTTP 402, false for any other error. The provider's docs say a declined
+charge returns 402. I did not match the error message, because the wording can
+change.
+
+**Unknown reasons are skipped.** Jobs that failed before this column existed have
+an empty `declined`. They might be declines, so `billing requeue` leaves them
+alone and reports how many it skipped. The cost is that old jobs that failed in
+an outage need a manual check.
+
+**`attempts` and `last_error`.** Requeuing keeps both, so support can still see
+the history. `attempts` counts how many times a worker picked up the job, not how
+many requests it sent. A requeued job gets 5 new tries. `last_error` is cleared
+when the job is done.
+
+**A failed job may already have been charged.** This can happen after a timeout, a
+lost connection, or a 200 response without a readable charge. Requeuing sends the
+same idempotency key, so it is safe while Kestrel keeps the key, which is at
+least 24 hours. After that, first check `GET /v1/charges?customer=<id>` for a
+charge whose `metadata.job_id` matches the job. The command does not do this
+check itself.
+
+**Checked by hand.** With 45 jobs, I made the provider fail for the first 6, then
+brought it back. `billing requeue` requeued those 6 and skipped 1 declined card.
+After the next worker run, 44 jobs were done, the declined one was still `failed`,
+and no customer was charged twice.
 
 ## Stuck jobs
 
@@ -74,7 +94,7 @@ I used Claude Code. So far it has:
 - read the brief and the code, and suggested an order of work
 - set up the git repo, ran the existing tests and the "before" demo, and looked
   up the stuck jobs in the database and the provider
-- wrote the retry code and tests from a plan that I reviewed and changed
+- wrote the retry and requeue code and tests from a plan that I reviewed and changed
 - reviewed the code with two separate reviewer agents, which found two more
   responses that could crash the worker and a timeout test that proved nothing
 - drafted these notes
