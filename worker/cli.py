@@ -12,7 +12,7 @@ import typer
 
 from .config import Settings
 from .provider_client import ProviderClient
-from .queue import JobQueue
+from .queue import FAILED, JobQueue
 from .worker import Worker
 
 app = typer.Typer(help=__doc__, no_args_is_help=True, add_completion=False)
@@ -82,6 +82,33 @@ def seed(
         queue.enqueue(customer_id=f"cus_{i:05d}", amount=amount, currency="usd", description=description)
     typer.echo(f"seeded {count} jobs into {settings.queue_db_path}")
     typer.echo(queue.count_by_status())
+
+
+@app.command()
+def requeue(
+    job_id: Optional[int] = typer.Option(None, help="Requeue only this job."),
+) -> None:
+    """Put failed jobs back on the queue, except declined cards."""
+    queue = JobQueue(Settings().queue_db_path)
+    requeued = queue.requeue_failed(job_id)
+
+    if job_id is not None and requeued == 0:
+        job = queue.get(job_id)
+        if job is None:
+            reason = "does not exist"
+        elif job.status != FAILED:
+            reason = f"is {job.status}, not failed"
+        elif job.declined:
+            reason = "was not requeued: the card was declined"
+        else:
+            reason = "was not requeued: the failure reason is unknown, so it may be a decline"
+        typer.echo(f"job {job_id} {reason}", err=True)
+        raise typer.Exit(1)
+
+    typer.echo(f"requeued {requeued} job(s)")
+    if job_id is None:
+        declined, unknown = queue.count_skipped()
+        typer.echo(f"skipped {declined} declined, {unknown} unknown reason")
 
 
 @app.command()
