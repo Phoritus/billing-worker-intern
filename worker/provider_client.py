@@ -31,13 +31,15 @@ class ProviderClient:
         })
 
     def create_charge(self, customer_id: str, amount: int, currency: str,
-                      description: Optional[str] = None, metadata: Optional[dict] = None) -> dict:
+                      description: Optional[str] = None, metadata: Optional[dict] = None,
+                      idempotency_key: Optional[str] = None) -> dict:
         payload = {"customer": customer_id, "amount": amount, "currency": currency}
         if description:
             payload["description"] = description
         if metadata:
             payload["metadata"] = metadata
-        return self._request("POST", "/v1/charges", json=payload)
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._request("POST", "/v1/charges", json=payload, headers=headers)
 
     def get_charge(self, charge_id: str) -> dict:
         return self._request("GET", f"/v1/charges/{charge_id}")
