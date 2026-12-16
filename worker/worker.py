@@ -66,6 +66,8 @@ class Worker:
                     currency=job.currency,
                     description=job.description,
                     metadata={"job_id": str(job.id)},
+                    # created_at keeps keys unique when a queue reset reuses job ids.
+                    idempotency_key=f"job-{job.id}-{job.created_at}",
                 )
             except ProviderError as e:
                 if not e.is_temporary or attempt == MAX_TRIES:

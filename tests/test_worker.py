@@ -160,3 +160,25 @@ def test_unreadable_success_response_fails_the_job_without_stopping_the_worker(s
     worker.run(drain=True)
 
     assert worker.queue.count_by_status()[FAILED] == 2
+
+
+def test_every_try_of_a_job_sends_the_same_idempotency_key(queue):
+    client = FakeClient(*[ProviderError("down", status_code=500)] * 2)
+
+    run_one_job(queue, client)
+
+    keys = [call["idempotency_key"] for call in client.calls]
+    assert len(keys) == 3
+    assert len(set(keys)) == 1
+
+
+def test_processing_a_job_again_does_not_charge_twice(settings, provider):
+    _, state = provider
+    worker = Worker.from_settings(settings)
+    worker.queue.enqueue("cus_1", 900)
+    job = worker.queue.claim_next()
+
+    worker.process(job)
+    worker.process(job)
+
+    assert len(state.charges) == 1
