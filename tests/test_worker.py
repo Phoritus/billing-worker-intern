@@ -1,6 +1,7 @@
 import time
 
 import pytest
+import requests
 
 from worker.config import Settings
 from worker.provider_client import ProviderError
@@ -130,3 +131,32 @@ def test_429_without_a_usable_retry_after_uses_the_normal_wait(queue, header):
 
     assert job.status == DONE
     assert waits == [0.5]
+
+
+def test_timeout_fails_the_job_without_stopping_the_worker(settings, monkeypatch):
+    worker = Worker.from_settings(settings)
+
+    def time_out(*args, **kwargs):
+        raise requests.Timeout("timed out")
+
+    monkeypatch.setattr(worker.client.session, "request", time_out)
+    worker.queue.enqueue("cus_1", 900)
+    worker.queue.enqueue("cus_2", 900)
+
+    worker.run(drain=True)
+
+    assert worker.queue.count_by_status()[FAILED] == 2
+
+
+def test_unreadable_success_response_fails_the_job_without_stopping_the_worker(settings, monkeypatch):
+    worker = Worker.from_settings(settings)
+    response = requests.Response()
+    response.status_code = 200
+    response._content = b"oops"
+    monkeypatch.setattr(worker.client.session, "request", lambda *args, **kwargs: response)
+    worker.queue.enqueue("cus_1", 900)
+    worker.queue.enqueue("cus_2", 900)
+
+    worker.run(drain=True)
+
+    assert worker.queue.count_by_status()[FAILED] == 2

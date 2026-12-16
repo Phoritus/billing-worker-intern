@@ -68,4 +68,8 @@ class ProviderClient:
                 code=err.get("code") or err.get("type"),
                 retry_after=resp.headers.get("Retry-After"),
             )
-        return resp.json()
+        try:
+            return resp.json()
+        except ValueError as e:
+            raise ProviderError("provider returned an unreadable response",
+                                status_code=resp.status_code) from e
